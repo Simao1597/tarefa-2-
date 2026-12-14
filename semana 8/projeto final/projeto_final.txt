@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 NOME = "Simao de Almeida Silva"
-INSTITUICAO = "Universidade Federal de Brasilia"
+INSTITUICAO = "Universidade de Brasilia"
 BASE = "https://raw.githubusercontent.com/Simao1597/tarefa-2-/main/semana%207/"
 URL_DOM = BASE + "domicilios_QrV9v7y.zip"
 URL_MOR = BASE + "moradores_60wwMwo.zip"
