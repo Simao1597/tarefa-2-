@@ -1,0 +1,179 @@
+import os
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+NOME = "Simao de Almeida Silva"
+INSTITUICAO = "Universidade Federal de Brasilia"
+BASE = "https://raw.githubusercontent.com/Simao1597/tarefa-2-/main/semana%207/"
+URL_DOM = BASE + "domicilios_QrV9v7y.zip"
+URL_MOR = BASE + "moradores_60wwMwo.zip"
+
+REGIOES = {
+    1: ("Plano Piloto", 5301),
+    2: ("Taguatinga", 5303),
+    3: ("Ceilândia", 5309),
+    4: ("Samambaia", 5312),
+    5: ("Riacho Fundo", 5317),
+}
+
+TEMAS = {
+    1: dict(nome="Renda per capita", base="dom", tipo="media",
+            col="renda_domiciliar_pc_r", eixo="R$ por pessoa (jul/2024)",
+            valido=lambda d: d["renda_domiciliar_pc_r"].between(0, 77776)),
+    2: dict(nome="Ensino superior completo (25+ anos)", base="mor", tipo="pct",
+            col="escolaridade", sim=7, eixo="% dos moradores com 25+ anos",
+            valido=lambda d: (d["idade_calculada"] >= 25) & d["escolaridade"].between(1, 7)),
+    3: dict(nome="Domicilios com automovel", base="dom", tipo="pct",
+            col="C01", sim=1, eixo="% dos domicílios",
+            valido=lambda d: d["C01"].isin([1, 2])),
+    4: dict(nome="Moradores com plano de saude", base="mor", tipo="pct",
+            col="G05", sim=1, eixo="% dos moradores",
+            valido=lambda d: d["G05"].isin([1, 2])),
+    5: dict(nome="Domicilios alugados", base="dom", tipo="pct",
+            col="B03", sim=3, eixo="% dos domicílios",
+            valido=lambda d: d["B03"].between(1, 5)),
+}
+
+def limpar():
+    os.system("cls" if os.name == "nt" else "clear")
+
+def menu(titulo, instrucao, opcoes, minimo, plural, resumo=""):
+    aviso = ""
+    while True:
+        limpar()
+        print(titulo)
+        print(instrucao)
+        print("Vários: separe por vírgula (ex.: 1,3,4) | Todos: 6 | Reset: 0\n")
+        if resumo:
+            print(resumo + "\n")
+        for n, nome in opcoes.items():
+            print(f"  {n} - {nome}")
+        print("  6 - Todos")
+        print("  0 - Reset\n")
+        if aviso:
+            print(aviso + "\n")
+
+        texto = input("> ").strip()
+        if texto == "0":
+            return "RESET"
+
+        if texto == "6":
+            escolhidos = list(opcoes)
+        else:
+            partes = [p.strip() for p in texto.split(",") if p.strip()]
+            invalidos = [p for p in partes if not (p.isdigit() and int(p) in opcoes)]
+            if invalidos:
+                aviso = "Valor inexistente: " + ", ".join(invalidos)
+                continue
+            escolhidos = sorted({int(p) for p in partes})
+
+        if len(escolhidos) < minimo:
+            aviso = f"{plural} insuficientes! (mínimo: {minimo})"
+            continue
+        return escolhidos
+
+def carregar(url, colunas):
+    return pd.read_csv(url, sep=";", decimal=",", encoding="utf-8-sig", usecols=colunas)
+
+def calcular(tema, df, codigos):
+    peso = "peso_dom" if tema["base"] == "dom" else "peso_mor"
+    valores, amostras = [], []
+    for cod in codigos:
+        sub = df[df["localidade"] == cod]
+        sub = sub[tema["valido"](sub)]
+        if len(sub) == 0:
+            valores.append(np.nan)
+        elif tema["tipo"] == "media":
+            valores.append(np.average(sub[tema["col"]], weights=sub[peso]))
+        else:
+            sim = (sub[tema["col"]] == tema["sim"]).astype(float)
+            valores.append(np.average(sim, weights=sub[peso]) * 100)
+        amostras.append(len(sub))
+    return np.array(valores), np.array(amostras)
+
+def gerar_pdf(tema, nomes, valores, amostras, arquivo):
+    fig = plt.figure(figsize=(8.27, 11.69))
+
+    fig.text(0.08, 0.95, NOME, fontsize=14, fontweight="bold")
+    fig.text(0.08, 0.93, INSTITUICAO, fontsize=12)
+    fig.text(0.08, 0.91, f"Data: {date.today().strftime('%d/%m/%Y')}", fontsize=12)
+    fig.add_artist(plt.Line2D([0.08, 0.92], [0.90, 0.90], color="black"))
+    fig.text(0.5, 0.86, f"PDAD 2024 - {tema['nome']}", fontsize=15, fontweight="bold", ha="center")
+
+    ax = fig.add_axes([0.12, 0.45, 0.80, 0.35])
+    barras = ax.bar(nomes, valores, color="#3b7dd8")
+    ax.set_ylabel(tema["eixo"])
+    ax.set_xlabel("Região Administrativa")
+    ax.bar_label(barras, fmt="%.1f", padding=3)
+    ax.set_ylim(0, np.nanmax(valores) * 1.15)
+    plt.setp(ax.get_xticklabels(), rotation=20, ha="right")
+
+    ax2 = fig.add_axes([0.08, 0.15, 0.84, 0.22])
+    ax2.axis("off")
+    linhas = [[n, f"{v:.1f}", str(a)] for n, v, a in zip(nomes, valores, amostras)]
+    tabela = ax2.table(cellText=linhas, colLabels=["Região", tema["eixo"], "Amostra (n)"],
+                       loc="upper center", cellLoc="center")
+    tabela.auto_set_font_size(False)
+    tabela.set_fontsize(10)
+    tabela.scale(1, 1.6)
+
+    fig.text(0.08, 0.06, "Fonte: PDAD 2024. Valores ponderados pelo peso amostral.", fontsize=8)
+    fig.savefig(arquivo)
+    plt.close(fig)
+
+def main():
+    dom = mor = None
+
+    while True:
+        temas = menu("ESCOLHA O(S) TEMA(S)", "Escolha pelo menos 1 tema.",
+                     {n: t["nome"] for n, t in TEMAS.items()}, 1, "Temas")
+        if temas == "RESET":
+            continue
+
+        resumo = "Temas escolhidos: " + ", ".join(TEMAS[t]["nome"] for t in temas)
+        regioes = menu("ESCOLHA AS REGIÕES", "Escolha pelo menos 2 regiões para comparar.",
+                       {n: r[0] for n, r in REGIOES.items()}, 2, "Regiões", resumo)
+        if regioes == "RESET":
+            continue
+
+        codigos = [REGIOES[r][1] for r in regioes]
+        nomes = [REGIOES[r][0] for r in regioes]
+
+        limpar()
+        if dom is None and any(TEMAS[t]["base"] == "dom" for t in temas):
+            dom = carregar(URL_DOM,
+                           ["localidade", "B03", "C01", "renda_domiciliar_pc_r", "peso_dom"])
+        if mor is None and any(TEMAS[t]["base"] == "mor" for t in temas):
+            mor = carregar(URL_MOR,
+                           ["localidade", "idade_calculada", "escolaridade", "G05", "peso_mor"])
+
+        limpar()
+        trocados = []
+        for t in temas:
+            tema = TEMAS[t]
+            df = dom if tema["base"] == "dom" else mor
+            valores, amostras = calcular(tema, df, codigos)
+            arquivo = f"pdad_tema{t}.pdf"
+            ja_existia = os.path.exists(arquivo)
+            gerar_pdf(tema, nomes, valores, amostras, arquivo)
+            print(f"PDF gerado: {os.path.abspath(arquivo)}  ({tema['nome']})")
+            if ja_existia:
+                trocados.append(f"O tema {t} foi trocado ({tema['nome']}).")
+
+        if trocados:
+            print("\nOs PDFs antigos foram trocados pelos da sua escolha atual.")
+            for linha in trocados:
+                print(linha)
+
+        print("\nGostaria de escolher outros?")
+        print("Digite 1 para voltar ao início ou qualquer outra tecla para terminar.")
+        if input("\n> ").strip() != "1":
+            print("\nMuito obrigado!")
+            break
+
+main()
